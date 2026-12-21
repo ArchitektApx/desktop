@@ -1,8 +1,8 @@
 diff --git a/widget/cocoa/nsCocoaWindow.mm b/widget/cocoa/nsCocoaWindow.mm
-index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56cd765aa1f 100644
+index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..96ee1c4f9783964f063c0526eae33761afd3a42b 100644
 --- a/widget/cocoa/nsCocoaWindow.mm
 +++ b/widget/cocoa/nsCocoaWindow.mm
-@@ -89,9 +89,13 @@
+@@ -91,9 +91,13 @@
  #include "mozilla/StaticPrefs_mozilla.h"
  #include "mozilla/StaticPrefs_ui.h"
  #include "mozilla/StaticPrefs_widget.h"
@@ -16,7 +16,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
  #include "mozilla/widget/Screen.h"
  
  #ifdef ACCESSIBILITY
-@@ -1441,6 +1445,131 @@ - (NSRect)_opaqueRectForWindowMoveWhenInTitlebar {
+@@ -1470,6 +1474,470 @@ - (NSRect)_opaqueRectForWindowMoveWhenInTitlebar {
  }
  @end
  
@@ -85,6 +85,342 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
 +  static_cast<nsCocoaWindow*>(aClosure)->UpdateWindowMaterial();
 +}
 +
++// Gecko's root CALayer is shown in a click-through child window above the
++// browser window: WindowServer re-renders a window's behind-window material
++// whenever damage in that window touches it, even under opaque content.
++@interface ZenContentOverlayWindow : NSWindow {
++  NSView* mHostView;  // [WEAK] owned by the content view
++  NSView* mRimView;   // [WEAK] owned by the content view
++}
++- (instancetype)initWithFrame:(NSRect)aFrame;
++- (NSView*)hostView;
++- (NSView*)rimView;
++@end
++
++// Flipped like PixelHostingView, so the root layer keeps its geometry.
++@interface ZenContentOverlayHostView : NSView
++@end
++
++@implementation ZenContentOverlayHostView
++- (BOOL)isFlipped {
++  return YES;
++}
++@end
++
++static void ZenMatchOverlaySpaces(NSWindow* aParent, NSWindow* aOverlay);
++
++static nsCocoaWindow* ZenContentOverlayOwner(NSWindow* aWindow) {
++  id delegate = aWindow.delegate;
++  if (![delegate isKindOfClass:[WindowDelegate class]]) {
++    return nullptr;
++  }
++  nsCocoaWindow* window = [(WindowDelegate*)delegate geckoWidget];
++  return window && window->HasContentOverlay() ? window : nullptr;
++}
++
++static void ZenUpdateContentOverlayChrome(NSWindow* aWindow) {
++  if (nsCocoaWindow* owner = ZenContentOverlayOwner(aWindow)) {
++    owner->UpdateContentOverlayChrome();
++  }
++}
++
++@interface ZenContentOverlayRimView : NSView
++@end
++
++@implementation ZenContentOverlayRimView
++- (void)viewDidChangeEffectiveAppearance {
++  [super viewDidChangeEffectiveAppearance];
++  // Re-read the rim once the parent window has switched too.
++  NSWindow* overlay = self.window;
++  dispatch_async(dispatch_get_main_queue(), ^{
++    ZenUpdateContentOverlayChrome(overlay.parentWindow);
++  });
++}
++@end
++
++@implementation ZenContentOverlayWindow
++- (instancetype)initWithFrame:(NSRect)aFrame {
++  self = [super initWithContentRect:aFrame
++                          styleMask:NSWindowStyleMaskBorderless
++                            backing:NSBackingStoreBuffered
++                              defer:NO];
++  if (!self) {
++    return nil;
++  }
++  self.releasedWhenClosed = NO;
++  self.opaque = NO;
++  self.backgroundColor = NSColor.clearColor;
++  self.hasShadow = NO;
++  self.ignoresMouseEvents = YES;
++  self.animationBehavior = NSWindowAnimationBehaviorNone;
++
++  NSView* content = self.contentView;
++  content.wantsLayer = YES;
++  mHostView = [[ZenContentOverlayHostView alloc] initWithFrame:NSZeroRect];
++  mHostView.wantsLayer = YES;
++  [content addSubview:mHostView];
++  [mHostView release];
++  mRimView = [[ZenContentOverlayRimView alloc] initWithFrame:content.bounds];
++  mRimView.wantsLayer = YES;
++  mRimView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++  [content addSubview:mRimView];
++  [mRimView release];
++  return self;
++}
++
++- (NSView*)hostView {
++  return mHostView;
++}
++
++- (NSView*)rimView {
++  return mRimView;
++}
++
++- (BOOL)isAccessibilityElement {
++  return NO;
++}
++
++// Accessibility hit-testing walks windows by z-order; Gecko's accessibles
++// belong to the browser window below.
++- (id)accessibilityHitTest:(NSPoint)aPoint {
++  return [self.parentWindow accessibilityHitTest:aPoint];
++}
++
++- (id)accessibilityParent {
++  return nil;
++}
++
++- (NSArray*)accessibilityChildren {
++  return nil;
++}
++@end
++
++static void ZenRefreshShadow(NSWindow* aWindow) {
++  [aWindow invalidateShadow];
++  if ([aWindow respondsToSelector:@selector(_setShadowParameters)]) {
++    [aWindow _setShadowParameters];
++  }
++}
++
++// The traffic lights stay in the browser window, below Gecko's translucent
++// chrome in the overlay, so cut a hole for each disc while they are shown.
++// Any mask makes Core Animation render the overlay offscreen, so there is none
++// while mono-window-controls hides them (an empty windowButtonsRect).
++static CAShapeLayer* ZenTrafficLightHoles(BaseWindow* aWindow, NSRect aBounds) {
++  static constexpr CGFloat kHoleOutset = 0.125;
++  if (![aWindow isKindOfClass:[ToolbarWindow class]] ||
++      !aWindow.drawsContentsIntoWindowFrame ||
++      NSIsEmptyRect([(ToolbarWindow*)aWindow windowButtonsRect])) {
++    return nil;
++  }
++  CGMutablePathRef path = CGPathCreateMutable();
++  CGPathAddRect(path, nullptr, NSRectToCGRect(aBounds));
++  bool hasHoles = false;
++  for (NSWindowButton type :
++       {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
++    NSButton* button = [aWindow standardWindowButton:type];
++    if (!button || button.hidden || button.window != aWindow) {
++      continue;
++    }
++    NSRect frame = [button convertRect:button.bounds toView:nil];
++    CGFloat diameter =
++        std::min(frame.size.width, frame.size.height) + 2 * kHoleOutset;
++    NSRect disc = NSMakeRect(NSMidX(frame) - diameter / 2,
++                             NSMidY(frame) - diameter / 2, diameter, diameter);
++    if (NSContainsRect(aBounds, disc)) {
++      CGPathAddEllipseInRect(path, nullptr, NSRectToCGRect(disc));
++      hasHoles = true;
++    }
++  }
++  CAShapeLayer* holes = nil;
++  if (hasHoles) {
++    holes = [CAShapeLayer layer];
++    holes.frame = NSRectToCGRect(aBounds);
++    holes.contentsScale = aWindow.backingScaleFactor;
++    holes.path = path;
++    holes.fillRule = kCAFillRuleEvenOdd;
++    holes.fillColor = CGColorGetConstantColor(kCGColorBlack);
++  }
++  CGPathRelease(path);
++  return holes;
++}
++
++static void ZenContentOverlayPrefChanged(const char* aPref, void* aClosure) {
++  static_cast<nsCocoaWindow*>(aClosure)->SyncContentOverlay();
++}
++
++static const char* const kZenContentOverlayPrefs[] = {
++    "zen.widget.macos.content-overlay-window",
++    "zen.widget.mac.mono-window-controls"};
++
++void nsCocoaWindow::SyncContentOverlay() {
++  NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
++
++  if (!mIsBrowserWindow || !mWindow) {
++    return;
++  }
++  CALayer* root = mChildView.rootCALayer;
++  NSView* pixelHost = mChildView.pixelHostingView;
++  // Without mono-window-controls the traffic lights are always shown, and
++  // their holes would keep the overlay rendering offscreen. Before macOS 14.2,
++  // window capture leaves out child windows. An overlay would not float over
++  // another application's fullscreen Space, and AppKit would not dim it while
++  // a sheet is open.
++  bool wanted =
++      nsCocoaFeatures::IsAtLeastVersion(14, 2) &&
++      [mWindow respondsToSelector:@selector(_cornerRadius)] &&
++      StaticPrefs::zen_widget_macos_content_overlay_window() &&
++      StaticPrefs::zen_widget_mac_mono_window_controls() && root && pixelHost &&
++      mWindow.isVisible && !mWindow.isMiniaturized && !mWindow.attachedSheet &&
++      !mContentOverlayDelays && !FloatsOverFullscreenApplications() &&
++      !mHasStartedNativeFullscreen &&
++      !(mWindow.styleMask & NSWindowStyleMaskFullScreen) &&
++      [mWindow.contentView isKindOfClass:[ZenWindowMaterialView class]];
++  if (!wanted) {
++    DestroyContentOverlay();
++    return;
++  }
++  if (!mContentOverlay && mWindow.childWindows.count) {
++    // The overlay would cover an open popup, so try again later.
++    DelayContentOverlay();
++    return;
++  }
++
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  NSRect frame = mWindow.frame;
++  bool created = !mContentOverlay;
++  if (created) {
++    mContentOverlay = [[ZenContentOverlayWindow alloc] initWithFrame:frame];
++  } else if (!NSEqualRects(mContentOverlay.frame, frame)) {
++    [mContentOverlay setFrame:frame display:NO];
++  }
++  NSView* host = [mContentOverlay hostView];
++  NSRect hostFrame = [pixelHost convertRect:pixelHost.bounds toView:nil];
++  if (!NSEqualRects(host.frame, hostFrame)) {
++    host.frame = hostFrame;
++  }
++  if (root.superlayer != host.layer) {
++    // Keep the renderer thread from committing across the move.
++    [mChildView ensureNextCompositeIsAtomicWithMainThreadPaint];
++    [host.layer addSublayer:root];
++  }
++  UpdateContentOverlayChrome();
++  if (mContentOverlay.parentWindow != mWindow) {
++    [mWindow addChildWindow:mContentOverlay ordered:NSWindowAbove];
++  }
++  if (created) {
++    ZenRefreshShadow(mWindow);
++    ZenMatchOverlaySpaces(mWindow, mContentOverlay);
++  }
++  [CATransaction commit];
++
++  NS_OBJC_END_TRY_IGNORE_BLOCK;
++}
++
++void nsCocoaWindow::DestroyContentOverlay() {
++  NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
++
++  if (!mContentOverlay) {
++    return;
++  }
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  CALayer* root = mChildView.rootCALayer;
++  NSView* pixelHost = mChildView.pixelHostingView;
++  if (root && pixelHost && root.superlayer != pixelHost.layer) {
++    [mChildView ensureNextCompositeIsAtomicWithMainThreadPaint];
++    [pixelHost.layer addSublayer:root];
++  }
++  [mWindow removeChildWindow:mContentOverlay];
++  [mContentOverlay close];
++  [mContentOverlay release];
++  mContentOverlay = nil;
++  ZenRefreshShadow(mWindow);
++  [CATransaction commit];
++
++  NS_OBJC_END_TRY_IGNORE_BLOCK;
++}
++
++// Mirrors the parent's level, Spaces behaviour and appearance, and replaces
++// its inner rim, which WindowServer would draw below the overlay.
++void nsCocoaWindow::UpdateContentOverlayChrome() {
++  NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
++
++  if (!mContentOverlay) {
++    return;
++  }
++  if (mContentOverlay.level != mWindow.level) {
++    mContentOverlay.level = mWindow.level;
++  }
++  NSWindowCollectionBehavior behavior =
++      (mWindow.collectionBehavior &
++       (NSWindowCollectionBehaviorCanJoinAllSpaces |
++        NSWindowCollectionBehaviorMoveToActiveSpace |
++        NSWindowCollectionBehaviorFullScreenAuxiliary |
++        NSWindowCollectionBehaviorStationary)) |
++      NSWindowCollectionBehaviorIgnoresCycle;
++  if (mContentOverlay.collectionBehavior != behavior) {
++    mContentOverlay.collectionBehavior = behavior;
++  }
++  if (mContentOverlay.appearance != mWindow.appearance) {
++    mContentOverlay.appearance = mWindow.appearance;
++  }
++
++  NSDictionary* params = [mWindow zenSystemShadowParameters];
++  auto rimParam = [params](NSString* aName) {
++    NSString* key =
++        [@"com.apple.WindowShadowInnerRim" stringByAppendingString:aName];
++    return [params[key] doubleValue];
++  };
++  // Active and inactive density differ only slightly; WindowServer draws the
++  // rim InnerRimRadius - 1 backing pixels wide.
++  CGFloat density =
++      (rimParam(@"DensityActive") + rimParam(@"DensityInactive")) / 2;
++  NSColor* color =
++      rimParam(@"StyleWhiteActive") ? NSColor.whiteColor : NSColor.blackColor;
++  CGFloat widthPx =
++      density > 0 ? std::max<CGFloat>(rimParam(@"RadiusActive") - 1, 1) : 0;
++  CGFloat radius = [mWindow _cornerRadius];
++
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  NSView* content = mContentOverlay.contentView;
++  CALayer* clip = content.layer;
++  clip.masksToBounds = radius > 0;
++  clip.cornerRadius = radius;
++  clip.cornerCurve = kCACornerCurveContinuous;
++  clip.mask = ZenTrafficLightHoles(mWindow, content.bounds);
++  CALayer* rim = [mContentOverlay rimView].layer;
++  rim.borderWidth = widthPx / mWindow.backingScaleFactor;
++  rim.borderColor = [color colorWithAlphaComponent:density].CGColor;
++  rim.cornerRadius = radius;
++  rim.cornerCurve = kCACornerCurveContinuous;
++  [CATransaction commit];
++
++  NS_OBJC_END_TRY_IGNORE_BLOCK;
++}
++
++void nsCocoaWindow::DelayContentOverlay() {
++  if (!mIsBrowserWindow ||
++      !StaticPrefs::zen_widget_macos_content_overlay_window()) {
++    return;
++  }
++  // The overlay does not follow the animations that open or minimize mWindow,
++  // so keep Gecko's content in mWindow until they are over. A cancelled
++  // minimize sends no notification, so use a timer. It also covers the time
++  // until a sheet is attached, and between queued sheets.
++  mContentOverlayDelays++;
++  SyncContentOverlay();
++  NS_DelayedDispatchToCurrentThread(
++      NS_NewRunnableFunction(__func__,
++                             [self = RefPtr{this}] {
++                               self->mContentOverlayDelays--;
++                               self->SyncContentOverlay();
++                             }),
++      2000);
++}
++
 +void nsCocoaWindow::SetWindowClass(const nsAString& aXulWinType,
 +                                   const nsAString& aXulWinClass,
 +                                   const nsAString& aXulWinName) {
@@ -100,6 +436,8 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
 +  mIsBrowserWindow = true;
 +  Preferences::RegisterCallback(ZenWindowVibrancyPrefChanged,
 +                                "zen.widget.macos.window-vibrancy", this);
++  Preferences::RegisterCallbacks(ZenContentOverlayPrefChanged,
++                                 kZenContentOverlayPrefs, this);
 +  UpdateWindowMaterial();
 +}
 +
@@ -141,6 +479,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
 +  }
 +  mWindow.contentView = wrapper;
 +  [wrapper release];
++  SyncContentOverlay();
 +
 +  NS_OBJC_END_TRY_IGNORE_BLOCK;
 +}
@@ -148,7 +487,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
  void nsCocoaWindow::UpdateWindowDraggingRegion(
      const LayoutDeviceIntRegion& aRegion) {
    // mChildView returns YES from mouseDownCanMoveWindow, so we need to put
-@@ -4018,7 +4147,9 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+@@ -4058,7 +4526,9 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
  // NSDraggingDestination
  - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
    MOZ_LOG(sCocoaLog, LogLevel::Info, ("ChildView draggingUpdated: entered\n"));
@@ -159,7 +498,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
  }
  
  // NSDraggingDestination
-@@ -4034,6 +4165,9 @@ - (void)draggingExited:(id<NSDraggingInfo>)sender {
+@@ -4074,6 +4544,9 @@ - (void)draggingExited:(id<NSDraggingInfo>)sender {
  - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
    nsAutoRetainCocoaObject kungFuDeathGrip(self);
    BOOL handled = [self doDragAction:eDrop sender:sender] != NSDragOperationNone;
@@ -169,18 +508,38 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
    NS_IF_RELEASE(mDragService);
    return handled;
  }
-@@ -5090,6 +5224,10 @@ - (BOOL)wantsBestResolutionOpenGLSurface {
+@@ -5109,6 +5582,7 @@ - (BOOL)wantsBestResolutionOpenGLSurface {
+   // do this now, then these side effects will never execute, though the
+   // window will definitely no longer be shown.
+   Show(false);
++  DestroyContentOverlay();
+ 
+   [mWindow removeTrackingArea];
+ 
+@@ -5130,6 +5604,12 @@ - (BOOL)wantsBestResolutionOpenGLSurface {
  nsCocoaWindow::~nsCocoaWindow() {
    NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
  
 +  if (mIsBrowserWindow) {
 +    Preferences::UnregisterCallback(ZenWindowVibrancyPrefChanged,
 +                                    "zen.widget.macos.window-vibrancy", this);
++    Preferences::UnregisterCallbacks(ZenContentOverlayPrefChanged,
++                                     kZenContentOverlayPrefs, this);
 +  }
    RemoveAllChildren();
    if (mWindow && mWindowMadeHere) {
      CancelAllTransitions();
-@@ -5782,7 +5920,9 @@ static void SyncPopoverBounds(NSPopover* aPopover,
+@@ -5708,6 +6188,9 @@ static void SyncPopoverBounds(NSPopover* aPopover,
+   // makes IsVisible() lie and causes the early-return guard above to refuse a
+   // later Show(true).
+   auto resetBeingShown = MakeScopeExit([&] { mWindow.isBeingShown = NO; });
++  if (aState) {
++    DelayContentOverlay();
++  }
+   if (aState && !mWasShown) {
+     mWasShown = true;
+   }
+@@ -5822,7 +6305,9 @@ static void SyncPopoverBounds(NSPopover* aPopover,
      } else {
        NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
        EnsureFrameIsOnScreen();
@@ -191,7 +550,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
            [mWindow respondsToSelector:@selector(setAnimationBehavior:)]) {
          NSWindowAnimationBehavior behavior;
          if (mIsAnimationSuppressed) {
-@@ -5792,6 +5932,10 @@ static void SyncPopoverBounds(NSPopover* aPopover,
+@@ -5832,6 +6317,10 @@ static void SyncPopoverBounds(NSPopover* aPopover,
              case nsIWidget::eDocumentWindowAnimation:
                behavior = NSWindowAnimationBehaviorDocumentWindow;
                break;
@@ -202,7 +561,15 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
              default:
                MOZ_FALLTHROUGH_ASSERT("unexpected mAnimationType value");
              case nsIWidget::eGenericWindowAnimation:
-@@ -6139,6 +6283,19 @@ static CGSRemoveWindowsFromSpacesFunc GetCGSRemoveWindowsFromSpacesFunc() {
+@@ -5882,6 +6371,7 @@ static void SyncPopoverBounds(NSPopover* aPopover,
+       [(PopupWindow*)mWindow closePopover];
+     }
+     [mWindow orderOut:nil];
++    SyncContentOverlay();
+     // If our popup window is a non-native context menu, tell the OS (and
+     // other programs) that a menu has closed.
+     if ([mWindow isKindOfClass:[PopupWindow class]] &&
+@@ -6179,6 +6669,19 @@ static CGSRemoveWindowsFromSpacesFunc GetCGSRemoveWindowsFromSpacesFunc() {
    return func;
  }
  
@@ -222,7 +589,134 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
  void nsCocoaWindow::GetWorkspaceID(nsAString& workspaceID) {
    workspaceID.Truncate();
    int32_t sid = GetWorkspaceID();
-@@ -8233,6 +8390,9 @@ - (void)windowDidDeminiaturize:(NSNotification*)aNotification {
+@@ -6293,15 +6796,58 @@ static CGSRemoveWindowsFromSpacesFunc GetCGSRemoveWindowsFromSpacesFunc() {
+     return;
+   }
+ 
++  // A WindowServer move bypasses AppKit's child-window link.
++  NSMutableArray* windowNumbers =
++      [NSMutableArray arrayWithObject:@([mWindow windowNumber])];
++  if (mContentOverlay.windowNumber > 0) {
++    [windowNumbers addObject:@(mContentOverlay.windowNumber)];
++  }
++
+   // First we add the window to the appropriate space.
+-  AddWindowsToSpaces(cid, (__bridge CFArrayRef) @[ @([mWindow windowNumber]) ],
++  AddWindowsToSpaces(cid, (__bridge CFArrayRef)windowNumbers,
+                      (__bridge CFArrayRef) @[ @(workspaceID) ]);
+   // Then we remove the window from the active space.
+-  RemoveWindowsFromSpaces(cid,
+-                          (__bridge CFArrayRef) @[ @([mWindow windowNumber]) ],
++  RemoveWindowsFromSpaces(cid, (__bridge CFArrayRef)windowNumbers,
+                           (__bridge CFArrayRef) @[ @(currentSpace) ]);
+ }
+ 
++// Puts the overlay on exactly the parent's Spaces (a window shown after a
++// deferred MoveToWorkspace is already on its target Space).
++static void ZenMatchOverlaySpaces(NSWindow* aParent, NSWindow* aOverlay) {
++  CGSCopySpacesForWindowsFunc CopySpacesForWindows =
++      GetCGSCopySpacesForWindowsFunc();
++  CGSAddWindowsToSpacesFunc AddWindowsToSpaces = GetCGSAddWindowsToSpacesFunc();
++  CGSRemoveWindowsFromSpacesFunc RemoveWindowsFromSpaces =
++      GetCGSRemoveWindowsFromSpacesFunc();
++  if (!CopySpacesForWindows || !AddWindowsToSpaces ||
++      !RemoveWindowsFromSpaces || aParent.windowNumber <= 0 ||
++      aOverlay.windowNumber <= 0 ||
++      (aParent.collectionBehavior &
++       NSWindowCollectionBehaviorCanJoinAllSpaces)) {
++    return;
++  }
++  CGSConnection cid = _CGSDefaultConnection();
++  NSArray* overlayNumber = @[ @(aOverlay.windowNumber) ];
++  NSArray* parentSpaces = CFBridgingRelease(
++      CopySpacesForWindows(cid, kCGSAllSpacesMask,
++                           (__bridge CFArrayRef) @[ @(aParent.windowNumber) ]));
++  NSArray* overlaySpaces = CFBridgingRelease(CopySpacesForWindows(
++      cid, kCGSAllSpacesMask, (__bridge CFArrayRef)overlayNumber));
++  if (!parentSpaces.count ||
++      [[NSSet setWithArray:parentSpaces]
++          isEqualToSet:[NSSet setWithArray:overlaySpaces ?: @[]]]) {
++    return;
++  }
++  NSMutableArray* extraSpaces = [[overlaySpaces mutableCopy] autorelease];
++  [extraSpaces removeObjectsInArray:parentSpaces];
++  AddWindowsToSpaces(cid, (__bridge CFArrayRef)overlayNumber,
++                     (__bridge CFArrayRef)parentSpaces);
++  if (extraSpaces.count) {
++    RemoveWindowsFromSpaces(cid, (__bridge CFArrayRef)overlayNumber,
++                            (__bridge CFArrayRef)extraSpaces);
++  }
++}
++
+ void nsCocoaWindow::SuppressAnimation(bool aSuppress) {
+   if ([mWindow respondsToSelector:@selector(setAnimationBehavior:)]) {
+     mWindow.isAnimationSuppressed = aSuppress;
+@@ -6325,6 +6871,9 @@ static CGSRemoveWindowsFromSpacesFunc GetCGSRemoveWindowsFromSpacesFunc() {
+   const BOOL isVisible = mWindow.isVisible;
+   const BOOL wasKey = mWindow.isKeyWindow;
+ 
++  // The overlay is not carried over to the new window.
++  DestroyContentOverlay();
++
+   // Remove child windows.
+   NSArray* childWindows = [mWindow childWindows];
+   NSEnumerator* enumerator = [childWindows objectEnumerator];
+@@ -6512,6 +7061,7 @@ static bool AlwaysUsesNativeFullScreen() {
+   MOZ_ASSERT(mUpdateFullscreenOnResize.isNothing());
+ 
+   mHasStartedNativeFullscreen = true;
++  SyncContentOverlay();
+ 
+   // Snapshot the pre-fullscreen bounds so GetRestoredBounds() can report
+   // them while the window is in fullscreen. This fires before macOS starts
+@@ -6580,6 +7130,8 @@ static bool AlwaysUsesNativeFullScreen() {
+     }
+   }
+ 
++  SyncContentOverlay();
++
+   // Whether we expected this transition or not, we're ready to finish it.
+   FinishCurrentTransitionIfMatching(transition);
+ 
+@@ -7941,6 +8493,7 @@ - (NSRect)windowWillUseStandardFrame:(NSWindow*)window
+   // It's important to update our bounds before we trigger any listeners. This
+   // ensures that our bounds are correct when GetScreenBounds is called.
+   UpdateBounds();
++  SyncContentOverlay();
+ 
+   if (mCompositorWidgetDelegate) {
+     auto deviceIntRect = GetClientBounds();
+@@ -8265,6 +8818,21 @@ - (void)windowWillClose:(NSNotification*)aNotification {
+ 
+ - (void)windowWillMiniaturize:(NSNotification*)aNotification {
+   RollUpPopups();
++  if (mGeckoWindow) {
++    mGeckoWindow->DelayContentOverlay();
++  }
++}
++
++- (void)windowWillBeginSheet:(NSNotification*)aNotification {
++  if (mGeckoWindow) {
++    mGeckoWindow->DelayContentOverlay();
++  }
++}
++
++- (void)windowDidEndSheet:(NSNotification*)aNotification {
++  if (mGeckoWindow) {
++    mGeckoWindow->DelayContentOverlay();
++  }
+ }
+ 
+ - (void)windowDidMiniaturize:(NSNotification*)aNotification {
+@@ -8279,6 +8847,7 @@ - (void)windowDidDeminiaturize:(NSNotification*)aNotification {
+   if (!mGeckoWindow) {
+     return;
+   }
++  mGeckoWindow->SyncContentOverlay();
+   mGeckoWindow->FinishCurrentTransitionIfMatching(
+       nsCocoaWindow::TransitionType::Deminiaturize);
+ 
+@@ -8291,6 +8860,9 @@ - (void)windowDidDeminiaturize:(NSNotification*)aNotification {
  }
  
  - (BOOL)windowShouldZoom:(NSWindow*)window toFrame:(NSRect)proposedFrame {
@@ -232,10 +726,53 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
    if (!mHasEverBeenZoomed && window.isZoomed) {
      return NO;  // See bug 429954.
    }
-@@ -8373,6 +8533,17 @@ + (NSUInteger)_validateStyleMask:(NSUInteger)aStyleMask {
+@@ -8305,6 +8877,7 @@ - (void)windowDidChangeBackingProperties:(NSNotification*)aNotification {
+   NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
+ 
+   mGeckoWindow->BackingScaleFactorChanged();
++  mGeckoWindow->UpdateContentOverlayChrome();
+ 
+   NS_OBJC_END_TRY_IGNORE_BLOCK;
+ }
+@@ -8431,6 +9004,52 @@ + (NSUInteger)_validateStyleMask:(NSUInteger)aStyleMask {
    return [super _validateStyleMask:(aStyleMask & ~keep)] | keep;
  }
  
++// The content overlay draws the inner rim, see UpdateContentOverlayChrome().
++- (NSDictionary*)shadowParameters {
++  NSDictionary* params = [super shadowParameters];
++  if (!ZenContentOverlayOwner(self) ||
++      ![params isKindOfClass:[NSDictionary class]]) {
++    return params;
++  }
++  NSMutableDictionary* copy = [[params mutableCopy] autorelease];
++  copy[@"com.apple.WindowShadowInnerRimDensityActive"] = @0;
++  copy[@"com.apple.WindowShadowInnerRimDensityInactive"] = @0;
++  return copy;
++}
++
++- (NSDictionary*)zenSystemShadowParameters {
++  if (![NSWindow instancesRespondToSelector:@selector(shadowParameters)]) {
++    return nil;
++  }
++  return [super shadowParameters];
++}
++
++- (void)setLevel:(NSWindowLevel)aLevel {
++  [super setLevel:aLevel];
++  ZenUpdateContentOverlayChrome(self);
++}
++
++- (void)setCollectionBehavior:(NSWindowCollectionBehavior)aBehavior {
++  [super setCollectionBehavior:aBehavior];
++  ZenUpdateContentOverlayChrome(self);
++}
++
++- (void)setAppearance:(NSAppearance*)aAppearance {
++  [super setAppearance:aAppearance];
++  ZenUpdateContentOverlayChrome(self);
++}
++
 +- (void)setZenNeverMain:(BOOL)aValue {
 +  mZenNeverMain = aValue;
 +}
@@ -250,3 +787,25 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
  // The Picture-in-Picture player is non-activating so that it can float over
  // another application's fullscreen Space (bug 1688932). A click into it should
  // still activate the application like a click into any other window, so that
+@@ -9224,6 +9843,7 @@ - (void)setDrawsContentsIntoWindowFrame:(BOOL)aState {
+     if (nsCocoaWindow* geckoWindow = windowDelegate.geckoWidget) {
+       // Re-layout our contents.
+       geckoWindow->ReportSizeEvent();
++      geckoWindow->SyncContentOverlay();
+     }
+ 
+     // Resizing the content area causes a reflow which would send a synthesized
+@@ -9239,6 +9859,13 @@ - (void)placeWindowButtons:(NSRect)aRect {
+   if (!NSEqualRects(mWindowButtonsRect, aRect)) {
+     mWindowButtonsRect = aRect;
+     [self reflowTitlebarElements];
++    if (ZenContentOverlayOwner(self)) {
++      // Re-cut the traffic-light holes once AppKit has moved the buttons.
++      dispatch_async(dispatch_get_main_queue(), ^{
++        [self.contentView.superview layoutSubtreeIfNeeded];
++        ZenUpdateContentOverlayChrome(self);
++      });
++    }
+   }
+ }
+ 

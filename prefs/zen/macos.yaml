@@ -35,3 +35,16 @@
 - name: zen.widget.macos.override-system-swipe-gestures
   value: true
   condition: "defined(XP_MACOSX)"
+
+# Show Gecko's content in a click-through child window above the browser
+# window, so content updates do not make WindowServer re-render the window
+# material. Needs zen.widget.macos.window-vibrancy and
+# zen.widget.mac.mono-window-controls. Tools that capture a single window with
+# the deprecated CGWindowListCreateImage get it without Gecko's content. See
+# SyncContentOverlay in nsCocoaWindow.mm.
+- name: zen.widget.macos.content-overlay-window
+  value: false
+  condition: "defined(XP_MACOSX)"
+  cpptype: bool
+  mirror: always
+  type: static

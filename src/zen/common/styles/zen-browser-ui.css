@@ -341,6 +341,14 @@ body,
       &:not([zen-has-hover="true"]) > .titlebar-buttonbox {
         opacity: 0;
       }
+
+      /* With the content overlay window, Gecko's content is drawn above the
+        native buttons, so the dots would show through them. */
+      @media -moz-pref("zen.widget.macos.content-overlay-window") and -moz-pref("zen.widget.macos.window-vibrancy") {
+        &[zen-has-hover="true"] {
+          background-image: none;
+        }
+      }
     }
   }
 }

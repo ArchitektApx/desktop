@@ -12,6 +12,9 @@
 - name: zen.widget.mac.mono-window-controls
   value: true
   condition: "defined(XP_MACOSX)"
+  cpptype: bool
+  mirror: always
+  type: static
 
 - name: zen.view.use-single-toolbar
   value: true

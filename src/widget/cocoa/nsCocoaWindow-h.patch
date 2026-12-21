@@ -1,8 +1,16 @@
 diff --git a/widget/cocoa/nsCocoaWindow.h b/widget/cocoa/nsCocoaWindow.h
-index 379161e8ee9d34c9bc45b52c5a971e29e8245849..2a1d8ead050637b8767d202e1f4fdb9fe787ea44 100644
+index 379161e8ee9d34c9bc45b52c5a971e29e8245849..325d2e3a055bc479c141dc3fc66e466d57357e13 100644
 --- a/widget/cocoa/nsCocoaWindow.h
 +++ b/widget/cocoa/nsCocoaWindow.h
-@@ -56,6 +56,7 @@ class TextInputHandler;
+@@ -25,6 +25,7 @@ class nsChildView;
+ class nsMenuBarX;
+ class nsMenuItemX;
+ @class ChildView;
++@class ZenContentOverlayWindow;
+ 
+ namespace mozilla {
+ enum class NativeKeyBindingsType : uint8_t;
+@@ -56,6 +57,7 @@ class TextInputHandler;
    NSRect mDirtyRect;
  
    BOOL mIsAnimationSuppressed;
@@ -10,16 +18,26 @@ index 379161e8ee9d34c9bc45b52c5a971e29e8245849..2a1d8ead050637b8767d202e1f4fdb9f
  
    nsTouchBar* mTouchBar;
  }
-@@ -90,6 +91,8 @@ class TextInputHandler;
+@@ -90,6 +92,9 @@ class TextInputHandler;
  - (void)setIsAnimationSuppressed:(BOOL)aValue;
  - (BOOL)isAnimationSuppressed;
  
 +- (void)setZenNeverMain:(BOOL)aValue;
++- (NSDictionary*)zenSystemShadowParameters;
 +
  // Returns an autoreleased NSArray containing the NSViews that we consider the
  // "contents" of this window. All views in the returned array are subviews of
  // this window's content view. However, the array may not include all of the
-@@ -479,6 +482,11 @@ class nsCocoaWindow final : public nsIWidget {
+@@ -119,6 +124,8 @@ class TextInputHandler;
+ 
+ @interface NSWindow (Undocumented)
+ - (NSDictionary*)shadowParameters;
++- (void)_setShadowParameters;
++- (CGFloat)_cornerRadius;
+ 
+ // Present in the same form on macOS since at least macOS 10.5.
+ - (NSRect)contentRectForFrameRect:(NSRect)windowFrame
+@@ -479,6 +486,15 @@ class nsCocoaWindow final : public nsIWidget {
    void SetHideTitlebarSeparator(bool) override;
    bool IsMacTitlebarDirectionRTL() override;
    void SetCustomTitlebar(bool) override;
@@ -28,14 +46,29 @@ index 379161e8ee9d34c9bc45b52c5a971e29e8245849..2a1d8ead050637b8767d202e1f4fdb9f
 +                      const nsAString& aXulWinName) override;
 +  void UpdateWindowMaterial();
 +  MOZ_CAN_RUN_SCRIPT_BOUNDARY bool ZenShouldZoom();
++  void SyncContentOverlay();
++  void UpdateContentOverlayChrome();
++  void DelayContentOverlay();
++  bool HasContentOverlay() const { return mContentOverlay != nullptr; }
    void UpdateThemeGeometries(
        const nsTArray<ThemeGeometry>& aThemeGeometries) override;
    void LockAspectRatio(bool aShouldLock) override;
-@@ -691,6 +699,7 @@ class nsCocoaWindow final : public nsIWidget {
+@@ -571,6 +587,7 @@ class nsCocoaWindow final : public nsIWidget {
+ 
+   void UpdateFullscreenState(bool aFullScreen, bool aNativeMode);
+   nsresult DoMakeFullScreen(bool aFullScreen, bool aUseSystemTransition);
++  void DestroyContentOverlay();
+ 
+   BaseWindow* mWindow;  // our cocoa window [STRONG]
+   // window upon closing it, held through our destructor. This is useful
+@@ -691,6 +708,10 @@ class nsCocoaWindow final : public nsIWidget {
    bool mInResize = false;           // true if in a call to DoResize().
    bool mWindowTransformIsIdentity = true;
    bool mAlwaysOnTop = false;
 +  bool mIsBrowserWindow = false;
++  // Hosts mChildView's root CALayer above mWindow, see SyncContentOverlay().
++  ZenContentOverlayWindow* mContentOverlay = nullptr;  // [STRONG]
++  uint32_t mContentOverlayDelays = 0;
    // Whether hiding the OS chrome for this window should also keep the user
    // from switching to another application. Set from the window's attributes
    // before it can go fullscreen, so a hide and its matching unhide always
