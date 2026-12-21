@@ -35,3 +35,13 @@
 - name: zen.widget.macos.override-system-swipe-gestures
   value: true
   condition: "defined(XP_MACOSX)"
+
+# Cap the frame rate while macOS Low Power Mode is on (0 = no cap). The refresh
+# rate is divided by a whole number, so with 60 a 144 Hz display runs at 72 Hz
+# and displays below about 120 Hz are not affected. See VsyncDispatcher.cpp.
+- name: zen.gfx.low-power-mode.max-frame-rate
+  value: 60
+  condition: "defined(XP_MACOSX)"
+  cpptype: RelaxedAtomicInt32
+  mirror: always
+  type: static

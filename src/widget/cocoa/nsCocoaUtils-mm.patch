@@ -1,8 +1,18 @@
 diff --git a/widget/cocoa/nsCocoaUtils.mm b/widget/cocoa/nsCocoaUtils.mm
-index 0c33b8916a4375ee43406d3be347504ef06148e2..51e8c46de07e78ccdd02c0a84a17448dd9f690f9 100644
+index 5e1d1d449ae0408d856061e91191b2ccbedb1b8e..8b4b8f6cb5f95979e11661f16d6eb4c0ef3991df 100644
 --- a/widget/cocoa/nsCocoaUtils.mm
 +++ b/widget/cocoa/nsCocoaUtils.mm
-@@ -1543,7 +1543,8 @@ bool static ShouldConsiderStartingSwipeFromEvent(NSEvent* anEvent) {
+@@ -4,7 +4,9 @@
+ 
+ #import <AVFoundation/AVFoundation.h>
+ 
++#include <atomic>
+ #include <cmath>
++#include <time.h>
+ 
+ #include "AppleUtils.h"
+ #include "ImageRegion.h"
+@@ -1631,7 +1633,8 @@ bool static ShouldConsiderStartingSwipeFromEvent(NSEvent* anEvent) {
    return [anEvent type] == NSEventTypeScrollWheel &&
           eventPhase == NSEventPhaseBegan &&
           [anEvent hasPreciseScrollingDeltas] &&
@@ -12,3 +22,30 @@ index 0c33b8916a4375ee43406d3be347504ef06148e2..51e8c46de07e78ccdd02c0a84a17448d
  }
  
  PanGestureInput nsCocoaUtils::CreatePanGestureEvent(
+@@ -1942,3 +1945,26 @@ NSRectEdge nsCocoaUtils::PopupPositionToNSRectEdge(int8_t aPosition) {
+       return NSRectEdgeMinY;
+   }
+ }
++
++namespace mozilla::widget {
++
++// Called on the vsync thread for every vsync, so query the system at most once
++// per second.
++bool IsMacLowPowerModeEnabled() {
++  static std::atomic<uint64_t> sNextCheckNs{0};
++  static std::atomic<bool> sEnabled{false};
++  uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++  if (now >= sNextCheckNs.load(std::memory_order_relaxed)) {
++    sNextCheckNs.store(now + 1000000000ull, std::memory_order_relaxed);
++    bool enabled = false;
++    @autoreleasepool {
++      if (@available(macOS 12.0, *)) {
++        enabled = [[NSProcessInfo processInfo] isLowPowerModeEnabled];
++      }
++    }
++    sEnabled.store(enabled, std::memory_order_relaxed);
++  }
++  return sEnabled.load(std::memory_order_relaxed);
++}
++
++}  // namespace mozilla::widget

@@ -1,0 +1,49 @@
+diff --git a/widget/VsyncDispatcher.cpp b/widget/VsyncDispatcher.cpp
+index 1b765196166fdbfd7829a12a70ef225669b6f741..9dff9d6a97521b2e0bd831fe74b824163cb30fab 100644
+--- a/widget/VsyncDispatcher.cpp
++++ b/widget/VsyncDispatcher.cpp
+@@ -8,6 +8,7 @@
+ #include "VsyncSource.h"
+ #include "gfxPlatform.h"
+ #include "mozilla/StaticPrefs_gfx.h"
++#include "mozilla/StaticPrefs_zen.h"
+ #include "mozilla/layers/Compositor.h"
+ #include "mozilla/layers/CompositorBridgeParent.h"
+ #include "mozilla/layers/CompositorThread.h"
+@@ -125,8 +126,23 @@ TimeDuration VsyncDispatcher::GetVsyncRate() {
+   return state->mCurrentVsyncSource->GetVsyncRate();
+ }
+ 
++#ifdef XP_MACOSX
++namespace widget {
++bool IsMacLowPowerModeEnabled();  // widget/cocoa/nsCocoaUtils.mm
++}  // namespace widget
++#endif
++
+ static int32_t ComputeFrameRateDivisor(gfx::VsyncSource* aCurrentVsyncSource) {
+   int32_t maxRate = StaticPrefs::gfx_display_max_frame_rate();
++#ifdef XP_MACOSX
++  // In Low Power Mode, cap the frame rate (e.g. 120 Hz -> 60 Hz).
++  int32_t lowPowerMaxRate =
++      StaticPrefs::zen_gfx_low_power_mode_max_frame_rate();
++  if (lowPowerMaxRate > 0 && (maxRate == 0 || lowPowerMaxRate < maxRate) &&
++      widget::IsMacLowPowerModeEnabled()) {
++    maxRate = lowPowerMaxRate;
++  }
++#endif
+   if (maxRate == 0) {
+     return StaticPrefs::gfx_display_frame_rate_divisor();
+   }
+@@ -134,9 +150,10 @@ static int32_t ComputeFrameRateDivisor(gfx::VsyncSource* aCurrentVsyncSource) {
+   // Compute the frame rate divisor based on max frame rates.
+   double frameDuration = aCurrentVsyncSource->GetVsyncRate().ToMilliseconds();
+ 
+-  // Respect the pref gfx.display.frame-rate-divisor if larger.
++  // Respect the pref gfx.display.frame-rate-divisor if larger. The tolerance
++  // keeps fractional rates such as 119.88 Hz from rounding down.
+   return std::max(StaticPrefs::gfx_display_frame_rate_divisor(),
+-                  int32_t(floor(1000.0 / frameDuration / maxRate)));
++                  int32_t(floor(1000.0 / frameDuration / maxRate + 0.01)));
+ }
+ 
+ void VsyncDispatcher::NotifyVsync(const VsyncEvent& aVsync) {
