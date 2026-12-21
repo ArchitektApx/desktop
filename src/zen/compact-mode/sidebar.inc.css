@@ -156,6 +156,11 @@
     }
   }
 
+  /* Do not animate the media notes while the sidebar is hidden. */
+  .zen-media-notes::before {
+    animation-play-state: paused;
+  }
+
   #navigator-toolbox:is(
     [zen-has-hover], [zen-user-show],
     [zen-has-empty-tab], [flash-popup],
@@ -272,6 +277,10 @@
         #titlebar {
           transition: none;
           visibility: visible;
+        }
+
+        .zen-media-notes::before {
+          animation-play-state: var(--zen-media-notes-play-state, running);
         }
 
         translate: none;

@@ -410,11 +410,15 @@
   }
 }
 
+/* The 90 frames are laid out as a zig-zag of 9 runs of 10, so the sprite fits the
+   compositor's prerender size limit and animates off the main thread. */
 .zen-media-notes::before {
   content: "";
-  display: block;
-  width: calc(90 * 100%);
-  height: 100%;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(396 / 36 * 100%);
+  height: calc(1638 / 36 * 100%);
   background-image: url("chrome://browser/content/zen-images/note-indicator.svg");
   background-repeat: no-repeat;
   background-size: 100% 100%;
@@ -423,15 +427,40 @@
 }
 
 .zen-media-notes:not(:-moz-window-inactive)::before {
-  animation: var(--zen-media-notes-animation, none) 3s steps(90, jump-none) infinite;
+  animation: var(--zen-media-notes-animation, none) 3s steps(10, jump-end) infinite;
   animation-play-state: var(--zen-media-notes-play-state, running);
 }
 
+/* One keyframe per run start; steps(10) walks the frames within a run. */
 @keyframes zen-note-sprite {
   from {
-    transform: translateX(0);
+    transform: translate(0, 0);
+  }
+  11.111111% {
+    transform: translate(calc(-360 / 396 * 100%), calc(-180 / 1638 * 100%));
+  }
+  22.222222% {
+    transform: translate(0, calc(-360 / 1638 * 100%));
+  }
+  33.333333% {
+    transform: translate(calc(-360 / 396 * 100%), calc(-540 / 1638 * 100%));
+  }
+  44.444444% {
+    transform: translate(0, calc(-720 / 1638 * 100%));
+  }
+  55.555556% {
+    transform: translate(calc(-360 / 396 * 100%), calc(-900 / 1638 * 100%));
+  }
+  66.666667% {
+    transform: translate(0, calc(-1080 / 1638 * 100%));
+  }
+  77.777778% {
+    transform: translate(calc(-360 / 396 * 100%), calc(-1260 / 1638 * 100%));
+  }
+  88.888889% {
+    transform: translate(0, calc(-1440 / 1638 * 100%));
   }
   to {
-    transform: translateX(calc(-89 / 90 * 100%));
+    transform: translate(calc(-360 / 396 * 100%), calc(-1620 / 1638 * 100%));
   }
 }
