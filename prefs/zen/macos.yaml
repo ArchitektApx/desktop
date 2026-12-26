@@ -35,3 +35,13 @@
 - name: zen.widget.macos.override-system-swipe-gestures
   value: true
   condition: "defined(XP_MACOSX)"
+
+# Let the native compositor give a video or image with its own rounded clip
+# its own layer, instead of drawing it into the content tiles every frame.
+# Changes need a restart.
+- name: zen.widget.macos.rounded-clip-promotion
+  value: true
+  condition: "defined(XP_MACOSX)"
+  cpptype: bool
+  mirror: once
+  type: static

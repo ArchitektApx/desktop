@@ -1,0 +1,45 @@
+diff --git a/gfx/wr/webrender/src/composite.rs b/gfx/wr/webrender/src/composite.rs
+index a08da9ed83911915b9b9516dc443d5154cf88b1d..3495643d29d286ac45a401fa368b4b7b6414cd66 100644
+--- a/gfx/wr/webrender/src/composite.rs
++++ b/gfx/wr/webrender/src/composite.rs
+@@ -480,7 +480,10 @@ impl CompositorKind {
+ 
+     /// A compositor surface may carry a single rounded-rect clip.
+     pub fn supports_rounded_clip_promotion(&self) -> bool {
+-        self.uses_os_layers()
++        match self {
++            CompositorKind::Native { capabilities } => capabilities.supports_rounded_clip_surfaces,
++            _ => self.uses_os_layers(),
++        }
+     }
+ 
+     pub fn supports_backdrop_surface(&self) -> bool {
+@@ -1155,7 +1158,10 @@ impl CompositeState {
+             // information required for the compositor to draw it
+             for compositor_surface in &sub_slice.compositor_surfaces {
+                 let compositor_clip_index = if compositor_surface.descriptor.compositor_clip_index.is_some() {
+-                    assert!(tile_cache.compositor_clip.is_none());
++                    assert!(
++                        tile_cache.compositor_clip.is_none() ||
++                            self.compositor_kind.uses_native_tiles()
++                    );
+                     compositor_surface.descriptor.compositor_clip_index
+                 } else {
+                     tile_cache.compositor_clip
+@@ -1468,6 +1474,8 @@ pub struct CompositorCapabilities {
+     pub max_update_rects: usize,
+     /// Whether or not this compositor will create surfaces for backdrops.
+     pub supports_surface_for_backdrop: bool,
++    /// Whether a compositor surface may carry its own rounded-rect clip.
++    pub supports_rounded_clip_surfaces: bool,
+ }
+ 
+ impl Default for CompositorCapabilities {
+@@ -1482,6 +1490,7 @@ impl Default for CompositorCapabilities {
+             // the native compositor should override this to be 0.
+             max_update_rects: 1,
+             supports_surface_for_backdrop: false,
++            supports_rounded_clip_surfaces: false,
+         }
+     }
+ }

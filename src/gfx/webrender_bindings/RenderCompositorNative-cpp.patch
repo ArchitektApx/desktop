@@ -1,0 +1,22 @@
+diff --git a/gfx/webrender_bindings/RenderCompositorNative.cpp b/gfx/webrender_bindings/RenderCompositorNative.cpp
+index 58c29ee6076764f54bc5be711c5e67dba1a9bbc4..7f35c0e1434a035efae3d3ac06910b3dcac14f67 100644
+--- a/gfx/webrender_bindings/RenderCompositorNative.cpp
++++ b/gfx/webrender_bindings/RenderCompositorNative.cpp
+@@ -11,6 +11,7 @@
+ #include "mozilla/ProfilerLabels.h"
+ #include "mozilla/ProfilerMarkers.h"
+ #include "mozilla/StaticPrefs_gfx.h"
++#include "mozilla/StaticPrefs_zen.h"
+ #include "mozilla/gfx/Logging.h"
+ #include "mozilla/gfx/gfxVars.h"
+ #include "mozilla/layers/CompositionRecorder.h"
+@@ -140,6 +141,9 @@ void RenderCompositorNative::GetCompositorCapabilities(
+   RenderCompositor::GetCompositorCapabilities(aCaps);
+ #if defined(XP_DARWIN)
+   aCaps->supports_surface_for_backdrop = !gfx::gfxVars::UseSoftwareWebRender();
++  aCaps->supports_rounded_clip_surfaces =
++      !gfx::gfxVars::UseSoftwareWebRender() &&
++      StaticPrefs::zen_widget_macos_rounded_clip_promotion_AtStartup();
+ #endif
+ }
+ 
