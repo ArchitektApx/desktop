@@ -1,5 +1,5 @@
 diff --git a/widget/cocoa/nsCocoaWindow.mm b/widget/cocoa/nsCocoaWindow.mm
-index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a0004cda6 100644
+index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..bd47e4d1cd9c6b5a11a84c4674973f5d9b0835f5 100644
 --- a/widget/cocoa/nsCocoaWindow.mm
 +++ b/widget/cocoa/nsCocoaWindow.mm
 @@ -91,9 +91,13 @@
@@ -222,7 +222,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
  void nsCocoaWindow::GetWorkspaceID(nsAString& workspaceID) {
    workspaceID.Truncate();
    int32_t sid = GetWorkspaceID();
-@@ -7319,6 +7476,93 @@ static bool IsOcclusionTrackingDisabledByEnv() {
+@@ -7319,6 +7476,117 @@ static bool IsOcclusionTrackingDisabledByEnv() {
    return sDisabled;
  }
  
@@ -281,10 +281,34 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
 +  return false;
 +}
 +
++// A window is parked off screen when the part of it on any screen is smaller
++// than both limits.
++static constexpr CGFloat kMaxParkedVisibleArea = 64 * 64;
++static constexpr CGFloat kMaxParkedVisibleFraction = 0.01;
++
++// Tiling window managers hide windows by moving them almost entirely off
++// screen, and macOS keeps reporting them as visible.
++static bool IsParkedOffScreen(NSWindow* aWindow) {
++  NSArray<NSScreen*>* screens = NSScreen.screens;
++  if (!screens.count) {
++    // No screens while the display configuration changes.
++    return false;
++  }
++  NSRect frame = aWindow.frame;
++  CGFloat visibleArea = 0;
++  for (NSScreen* screen in screens) {
++    NSRect onScreen = NSIntersectionRect(frame, screen.frame);
++    visibleArea += NSWidth(onScreen) * NSHeight(onScreen);
++  }
++  return visibleArea < kMaxParkedVisibleArea &&
++         visibleArea <
++             kMaxParkedVisibleFraction * NSWidth(frame) * NSHeight(frame);
++}
++
 +// Whether a window that macOS reports as visible is hidden from the user.
 +static bool ShouldTreatAsOccluded(NSWindow* aWindow) {
 +  return StaticPrefs::zen_widget_macos_own_window_occlusion() &&
-+         IsCoveredByOwnWindow(aWindow);
++         (IsParkedOffScreen(aWindow) || IsCoveredByOwnWindow(aWindow));
 +}
 +
 +// macOS does not notify a window it considers visible when the windows above
@@ -316,7 +340,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
  void nsCocoaWindow::DispatchOcclusionEvent() {
    if (!mWindow) {
      return;
-@@ -7353,6 +7597,10 @@ static bool IsOcclusionTrackingDisabledByEnv() {
+@@ -7353,6 +7621,10 @@ static bool IsOcclusionTrackingDisabledByEnv() {
        (isVisible || ![NSApp isActive] || ![mWindow isKeyWindow])) {
      mIsWaitingForFullscreenVisibility = false;
    }
@@ -327,7 +351,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
  
    // Our new occlusion state is true if the window is not visible.
    bool newOcclusionState = !IsOcclusionTrackingDisabledByEnv() &&
-@@ -8034,12 +8282,14 @@ - (NSRect)windowWillUseStandardFrame:(NSWindow*)window
+@@ -8034,12 +8306,14 @@ - (NSRect)windowWillUseStandardFrame:(NSWindow*)window
  }
  
  - (void)windowDidResize:(NSNotification*)aNotification {
@@ -342,7 +366,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
    if (!mGeckoWindow) return;
  
    // Because of Cocoa's peculiar treatment of zero-size windows (see comments
-@@ -8155,6 +8405,7 @@ - (void)windowDidFailToExitFullScreen:(NSWindow*)window {
+@@ -8155,6 +8429,7 @@ - (void)windowDidFailToExitFullScreen:(NSWindow*)window {
  
  - (void)windowDidBecomeMain:(NSNotification*)aNotification {
    NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
@@ -350,7 +374,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
  
    RollUpPopups();
    ChildViewMouseTracker::ReEvaluateMouseEnterState();
-@@ -8177,6 +8428,7 @@ - (void)windowDidBecomeMain:(NSNotification*)aNotification {
+@@ -8177,6 +8452,7 @@ - (void)windowDidBecomeMain:(NSNotification*)aNotification {
  }
  
  - (void)windowDidResignMain:(NSNotification*)aNotification {
@@ -358,7 +382,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
    RollUpPopups();
    ChildViewMouseTracker::ReEvaluateMouseEnterState();
  
-@@ -8207,6 +8459,7 @@ - (void)windowDidResignMain:(NSNotification*)aNotification {
+@@ -8207,6 +8483,7 @@ - (void)windowDidResignMain:(NSNotification*)aNotification {
  
  - (void)windowDidBecomeKey:(NSNotification*)aNotification {
    NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
@@ -366,7 +390,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
  
    RollUpPopups();
    ChildViewMouseTracker::ReEvaluateMouseEnterState();
-@@ -8227,6 +8480,7 @@ - (void)windowDidResignKey:(NSNotification*)aNotification {
+@@ -8227,6 +8504,7 @@ - (void)windowDidResignKey:(NSNotification*)aNotification {
    NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
  
    RollUpPopups(nsIRollupListener::AllowAnimations::No);
@@ -374,7 +398,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
  
    if (mGeckoWindow) {
      mGeckoWindow->DispatchOcclusionEvent();
-@@ -8249,6 +8503,7 @@ - (void)windowWillStartLiveResize:(NSNotification*)aNotification {
+@@ -8249,6 +8527,7 @@ - (void)windowWillStartLiveResize:(NSNotification*)aNotification {
  }
  
  - (void)windowDidMove:(NSNotification*)aNotification {
@@ -382,7 +406,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
    if (mGeckoWindow) mGeckoWindow->ReportMoveEvent();
  }
  
-@@ -8268,6 +8523,7 @@ - (void)windowWillMiniaturize:(NSNotification*)aNotification {
+@@ -8268,6 +8547,7 @@ - (void)windowWillMiniaturize:(NSNotification*)aNotification {
  }
  
  - (void)windowDidMiniaturize:(NSNotification*)aNotification {
@@ -390,7 +414,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
    if (!mGeckoWindow) {
      return;
    }
-@@ -8276,6 +8532,7 @@ - (void)windowDidMiniaturize:(NSNotification*)aNotification {
+@@ -8276,6 +8556,7 @@ - (void)windowDidMiniaturize:(NSNotification*)aNotification {
  }
  
  - (void)windowDidDeminiaturize:(NSNotification*)aNotification {
@@ -398,7 +422,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
    if (!mGeckoWindow) {
      return;
    }
-@@ -8291,6 +8548,9 @@ - (void)windowDidDeminiaturize:(NSNotification*)aNotification {
+@@ -8291,6 +8572,9 @@ - (void)windowDidDeminiaturize:(NSNotification*)aNotification {
  }
  
  - (BOOL)windowShouldZoom:(NSWindow*)window toFrame:(NSRect)proposedFrame {
@@ -408,7 +432,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
    if (!mHasEverBeenZoomed && window.isZoomed) {
      return NO;  // See bug 429954.
    }
-@@ -8311,6 +8571,7 @@ - (void)windowDidChangeBackingProperties:(NSNotification*)aNotification {
+@@ -8311,6 +8595,7 @@ - (void)windowDidChangeBackingProperties:(NSNotification*)aNotification {
  
  // This method is on NSWindowDelegate starting with 10.9
  - (void)windowDidChangeOcclusionState:(NSNotification*)aNotification {
@@ -416,7 +440,7 @@ index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a
    if (mGeckoWindow) {
      mGeckoWindow->DispatchOcclusionEvent();
    }
-@@ -8431,6 +8692,24 @@ + (NSUInteger)_validateStyleMask:(NSUInteger)aStyleMask {
+@@ -8431,6 +8716,24 @@ + (NSUInteger)_validateStyleMask:(NSUInteger)aStyleMask {
    return [super _validateStyleMask:(aStyleMask & ~keep)] | keep;
  }
  

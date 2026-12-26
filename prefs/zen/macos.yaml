@@ -25,8 +25,9 @@
   mirror: always
   type: static
 
-# Treat a window covered by another Zen window as occluded. macOS does not,
-# because Zen's windows are translucent. See nsCocoaWindow.mm.
+# Treat a window as occluded when another Zen window covers it (macOS does
+# not, because Zen's windows are translucent) or when it is almost entirely
+# off screen, where tiling window managers park windows. See nsCocoaWindow.mm.
 - name: zen.widget.macos.own-window-occlusion
   value: true
   condition: "defined(XP_MACOSX)"
