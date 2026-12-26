@@ -1,8 +1,8 @@
 diff --git a/widget/cocoa/nsCocoaWindow.mm b/widget/cocoa/nsCocoaWindow.mm
-index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56cd765aa1f 100644
+index 244a680ece5b49845ed74ab3d871b5c20cff1e3e..e6771d5c2c3078062eac2743af15dd7a0004cda6 100644
 --- a/widget/cocoa/nsCocoaWindow.mm
 +++ b/widget/cocoa/nsCocoaWindow.mm
-@@ -89,9 +89,13 @@
+@@ -91,9 +91,13 @@
  #include "mozilla/StaticPrefs_mozilla.h"
  #include "mozilla/StaticPrefs_ui.h"
  #include "mozilla/StaticPrefs_widget.h"
@@ -16,7 +16,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
  #include "mozilla/widget/Screen.h"
  
  #ifdef ACCESSIBILITY
-@@ -1441,6 +1445,131 @@ - (NSRect)_opaqueRectForWindowMoveWhenInTitlebar {
+@@ -1470,6 +1474,131 @@ - (NSRect)_opaqueRectForWindowMoveWhenInTitlebar {
  }
  @end
  
@@ -148,7 +148,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
  void nsCocoaWindow::UpdateWindowDraggingRegion(
      const LayoutDeviceIntRegion& aRegion) {
    // mChildView returns YES from mouseDownCanMoveWindow, so we need to put
-@@ -4018,7 +4147,9 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+@@ -4058,7 +4187,9 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
  // NSDraggingDestination
  - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
    MOZ_LOG(sCocoaLog, LogLevel::Info, ("ChildView draggingUpdated: entered\n"));
@@ -159,7 +159,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
  }
  
  // NSDraggingDestination
-@@ -4034,6 +4165,9 @@ - (void)draggingExited:(id<NSDraggingInfo>)sender {
+@@ -4074,6 +4205,9 @@ - (void)draggingExited:(id<NSDraggingInfo>)sender {
  - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
    nsAutoRetainCocoaObject kungFuDeathGrip(self);
    BOOL handled = [self doDragAction:eDrop sender:sender] != NSDragOperationNone;
@@ -169,7 +169,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
    NS_IF_RELEASE(mDragService);
    return handled;
  }
-@@ -5090,6 +5224,10 @@ - (BOOL)wantsBestResolutionOpenGLSurface {
+@@ -5130,6 +5264,10 @@ - (BOOL)wantsBestResolutionOpenGLSurface {
  nsCocoaWindow::~nsCocoaWindow() {
    NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
  
@@ -180,7 +180,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
    RemoveAllChildren();
    if (mWindow && mWindowMadeHere) {
      CancelAllTransitions();
-@@ -5782,7 +5920,9 @@ static void SyncPopoverBounds(NSPopover* aPopover,
+@@ -5822,7 +5960,9 @@ static void SyncPopoverBounds(NSPopover* aPopover,
      } else {
        NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
        EnsureFrameIsOnScreen();
@@ -191,7 +191,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
            [mWindow respondsToSelector:@selector(setAnimationBehavior:)]) {
          NSWindowAnimationBehavior behavior;
          if (mIsAnimationSuppressed) {
-@@ -5792,6 +5932,10 @@ static void SyncPopoverBounds(NSPopover* aPopover,
+@@ -5832,6 +5972,10 @@ static void SyncPopoverBounds(NSPopover* aPopover,
              case nsIWidget::eDocumentWindowAnimation:
                behavior = NSWindowAnimationBehaviorDocumentWindow;
                break;
@@ -202,7 +202,7 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
              default:
                MOZ_FALLTHROUGH_ASSERT("unexpected mAnimationType value");
              case nsIWidget::eGenericWindowAnimation:
-@@ -6139,6 +6283,19 @@ static CGSRemoveWindowsFromSpacesFunc GetCGSRemoveWindowsFromSpacesFunc() {
+@@ -6179,6 +6323,19 @@ static CGSRemoveWindowsFromSpacesFunc GetCGSRemoveWindowsFromSpacesFunc() {
    return func;
  }
  
@@ -222,7 +222,183 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
  void nsCocoaWindow::GetWorkspaceID(nsAString& workspaceID) {
    workspaceID.Truncate();
    int32_t sid = GetWorkspaceID();
-@@ -8233,6 +8390,9 @@ - (void)windowDidDeminiaturize:(NSNotification*)aNotification {
+@@ -7319,6 +7476,93 @@ static bool IsOcclusionTrackingDisabledByEnv() {
+   return sDisabled;
+ }
+ 
++static nsCocoaWindow* GeckoWindowForNSWindow(NSWindow* aWindow) {
++  id delegate = aWindow.delegate;
++  return [delegate isKindOfClass:[WindowDelegate class]]
++             ? [(WindowDelegate*)delegate geckoWidget]
++             : nullptr;
++}
++
++// At least the corner radius of any macOS window.
++static constexpr CGFloat kMaxWindowCornerRadius = 32;
++
++// Whether a corner of a window, inset by (aInsetX, aInsetY) from the same
++// corner of a larger window, lies inside the larger window's rounded corner.
++static bool IsCornerCovered(CGFloat aInsetX, CGFloat aInsetY) {
++  constexpr CGFloat r = kMaxWindowCornerRadius;
++  return aInsetX >= r || aInsetY >= r || (aInsetX == 0 && aInsetY == 0) ||
++         (r - aInsetX) * (r - aInsetX) + (r - aInsetY) * (r - aInsetY) <= r * r;
++}
++
++// macOS treats a window as visible while anything above it is translucent.
++// Zen's windows always are, so a Zen window fully covered by another Zen
++// window would keep rendering. Like Chromium's WindowOcclusionCheckerMac,
++// check whether one of our visible top-level windows above it covers it. The
++// blur of the covering window then shows the covered window's last frame.
++static bool IsCoveredByOwnWindow(NSWindow* aWindow) {
++  NSArray<NSWindow*>* windows = NSApp.orderedWindows;  // Front to back.
++  NSUInteger index = [windows indexOfObjectIdenticalTo:aWindow];
++  if (index == NSNotFound) {
++    // Unknown z-order, e.g. while the window is being ordered in or out.
++    return false;
++  }
++  NSRect frame = aWindow.frame;
++  for (NSUInteger i = 0; i < index; ++i) {
++    NSWindow* cover = [windows objectAtIndex:i];
++    nsCocoaWindow* coverWidget = GeckoWindowForNSWindow(cover);
++    if (!coverWidget || coverWidget->GetWindowType() != WindowType::TopLevel ||
++        cover.parentWindow || !cover.isVisible || cover.isMiniaturized ||
++        !cover.isOnActiveSpace || cover.alphaValue < 1.0 ||
++        cover.ignoresMouseEvents ||
++        !(cover.occlusionState & NSWindowOcclusionStateVisible)) {
++      continue;
++    }
++    NSRect coverFrame = cover.frame;
++    CGFloat left = NSMinX(frame) - NSMinX(coverFrame);
++    CGFloat right = NSMaxX(coverFrame) - NSMaxX(frame);
++    CGFloat bottom = NSMinY(frame) - NSMinY(coverFrame);
++    CGFloat top = NSMaxY(coverFrame) - NSMaxY(frame);
++    if (NSContainsRect(coverFrame, frame) && IsCornerCovered(left, bottom) &&
++        IsCornerCovered(right, bottom) && IsCornerCovered(left, top) &&
++        IsCornerCovered(right, top)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// Whether a window that macOS reports as visible is hidden from the user.
++static bool ShouldTreatAsOccluded(NSWindow* aWindow) {
++  return StaticPrefs::zen_widget_macos_own_window_occlusion() &&
++         IsCoveredByOwnWindow(aWindow);
++}
++
++// macOS does not notify a window it considers visible when the windows above
++// it change, so re-check all windows after any of ours moves, resizes,
++// reorders, (de)miniaturizes, or changes screen or key/main state.
++static void ScheduleOwnWindowOcclusionUpdate() {
++  static bool sScheduled = false;
++  if (sScheduled) {
++    return;
++  }
++  sScheduled = true;
++  NS_DispatchToMainThread(
++      NS_NewRunnableFunction("OwnWindowOcclusionUpdate", [] {
++        sScheduled = false;
++        @autoreleasepool {
++          for (NSWindow* window in NSApp.windows) {
++            // macOS reports windows that were never shown as occluded.
++            if (!window.isVisible) {
++              continue;
++            }
++            if (RefPtr<nsCocoaWindow> widget = GeckoWindowForNSWindow(window)) {
++              widget->DispatchOcclusionEvent();
++            }
++          }
++        }
++      }));
++}
++
+ void nsCocoaWindow::DispatchOcclusionEvent() {
+   if (!mWindow) {
+     return;
+@@ -7353,6 +7597,10 @@ static bool IsOcclusionTrackingDisabledByEnv() {
+       (isVisible || ![NSApp isActive] || ![mWindow isKeyWindow])) {
+     mIsWaitingForFullscreenVisibility = false;
+   }
++  if (isVisible && !keyOrMainNonFullscreen && !mInFullScreenMode &&
++      ShouldTreatAsOccluded(mWindow)) {
++    isVisible = false;
++  }
+ 
+   // Our new occlusion state is true if the window is not visible.
+   bool newOcclusionState = !IsOcclusionTrackingDisabledByEnv() &&
+@@ -8034,12 +8282,14 @@ - (NSRect)windowWillUseStandardFrame:(NSWindow*)window
+ }
+ 
+ - (void)windowDidResize:(NSNotification*)aNotification {
++  ScheduleOwnWindowOcclusionUpdate();
+   if (!mGeckoWindow) return;
+ 
+   mGeckoWindow->CocoaWindowDidResize();
+ }
+ 
+ - (void)windowDidChangeScreen:(NSNotification*)aNotification {
++  ScheduleOwnWindowOcclusionUpdate();
+   if (!mGeckoWindow) return;
+ 
+   // Because of Cocoa's peculiar treatment of zero-size windows (see comments
+@@ -8155,6 +8405,7 @@ - (void)windowDidFailToExitFullScreen:(NSWindow*)window {
+ 
+ - (void)windowDidBecomeMain:(NSNotification*)aNotification {
+   NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
++  ScheduleOwnWindowOcclusionUpdate();
+ 
+   RollUpPopups();
+   ChildViewMouseTracker::ReEvaluateMouseEnterState();
+@@ -8177,6 +8428,7 @@ - (void)windowDidBecomeMain:(NSNotification*)aNotification {
+ }
+ 
+ - (void)windowDidResignMain:(NSNotification*)aNotification {
++  ScheduleOwnWindowOcclusionUpdate();
+   RollUpPopups();
+   ChildViewMouseTracker::ReEvaluateMouseEnterState();
+ 
+@@ -8207,6 +8459,7 @@ - (void)windowDidResignMain:(NSNotification*)aNotification {
+ 
+ - (void)windowDidBecomeKey:(NSNotification*)aNotification {
+   NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
++  ScheduleOwnWindowOcclusionUpdate();
+ 
+   RollUpPopups();
+   ChildViewMouseTracker::ReEvaluateMouseEnterState();
+@@ -8227,6 +8480,7 @@ - (void)windowDidResignKey:(NSNotification*)aNotification {
+   NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
+ 
+   RollUpPopups(nsIRollupListener::AllowAnimations::No);
++  ScheduleOwnWindowOcclusionUpdate();
+ 
+   if (mGeckoWindow) {
+     mGeckoWindow->DispatchOcclusionEvent();
+@@ -8249,6 +8503,7 @@ - (void)windowWillStartLiveResize:(NSNotification*)aNotification {
+ }
+ 
+ - (void)windowDidMove:(NSNotification*)aNotification {
++  ScheduleOwnWindowOcclusionUpdate();
+   if (mGeckoWindow) mGeckoWindow->ReportMoveEvent();
+ }
+ 
+@@ -8268,6 +8523,7 @@ - (void)windowWillMiniaturize:(NSNotification*)aNotification {
+ }
+ 
+ - (void)windowDidMiniaturize:(NSNotification*)aNotification {
++  ScheduleOwnWindowOcclusionUpdate();
+   if (!mGeckoWindow) {
+     return;
+   }
+@@ -8276,6 +8532,7 @@ - (void)windowDidMiniaturize:(NSNotification*)aNotification {
+ }
+ 
+ - (void)windowDidDeminiaturize:(NSNotification*)aNotification {
++  ScheduleOwnWindowOcclusionUpdate();
+   if (!mGeckoWindow) {
+     return;
+   }
+@@ -8291,6 +8548,9 @@ - (void)windowDidDeminiaturize:(NSNotification*)aNotification {
  }
  
  - (BOOL)windowShouldZoom:(NSWindow*)window toFrame:(NSRect)proposedFrame {
@@ -232,7 +408,15 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
    if (!mHasEverBeenZoomed && window.isZoomed) {
      return NO;  // See bug 429954.
    }
-@@ -8373,6 +8533,17 @@ + (NSUInteger)_validateStyleMask:(NSUInteger)aStyleMask {
+@@ -8311,6 +8571,7 @@ - (void)windowDidChangeBackingProperties:(NSNotification*)aNotification {
+ 
+ // This method is on NSWindowDelegate starting with 10.9
+ - (void)windowDidChangeOcclusionState:(NSNotification*)aNotification {
++  ScheduleOwnWindowOcclusionUpdate();
+   if (mGeckoWindow) {
+     mGeckoWindow->DispatchOcclusionEvent();
+   }
+@@ -8431,6 +8692,24 @@ + (NSUInteger)_validateStyleMask:(NSUInteger)aStyleMask {
    return [super _validateStyleMask:(aStyleMask & ~keep)] | keep;
  }
  
@@ -245,6 +429,13 @@ index a12d7ac38124cc6f1df06e30434ef9bfe1848e06..8c6a1d0b26be68ca1db9e3662fd5c56c
 +    return NO;
 +  }
 +  return [super canBecomeMainWindow];
++}
++
++- (void)orderWindow:(NSWindowOrderingMode)aPlace relativeTo:(NSInteger)aOther {
++  [super orderWindow:aPlace relativeTo:aOther];
++  if (![self isKindOfClass:[PopupWindow class]]) {
++    ScheduleOwnWindowOcclusionUpdate();
++  }
 +}
 +
  // The Picture-in-Picture player is non-activating so that it can float over

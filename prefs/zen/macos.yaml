@@ -25,6 +25,15 @@
   mirror: always
   type: static
 
+# Treat a window covered by another Zen window as occluded. macOS does not,
+# because Zen's windows are translucent. See nsCocoaWindow.mm.
+- name: zen.widget.macos.own-window-occlusion
+  value: true
+  condition: "defined(XP_MACOSX)"
+  cpptype: bool
+  mirror: always
+  type: static
+
 # Enable native popovers on macOS, we've sent this patch to upstream
 # but we enable it by default anyways in case they decide to not use it,
 # or to disable it by default.
