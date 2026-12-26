@@ -35,3 +35,12 @@
 - name: zen.widget.macos.override-system-swipe-gestures
   value: true
   condition: "defined(XP_MACOSX)"
+
+# Do not assign the same Core Animation sublayers to a window again if only
+# their contents changed. See NativeLayerRootCA::CommitRepresentation.
+- name: zen.widget.macos.skip-identical-sublayers
+  value: true
+  condition: "defined(XP_DARWIN)"
+  cpptype: RelaxedAtomicBool
+  mirror: always
+  type: static

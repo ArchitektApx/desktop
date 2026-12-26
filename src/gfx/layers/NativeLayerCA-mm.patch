@@ -1,0 +1,57 @@
+diff --git a/gfx/layers/NativeLayerCA.mm b/gfx/layers/NativeLayerCA.mm
+index 5833152d1932bda5d07c2a9a4a787ee2a626729e..c4aa73aa902d63f0d3116fa7e659717c3f55cf7b 100644
+--- a/gfx/layers/NativeLayerCA.mm
++++ b/gfx/layers/NativeLayerCA.mm
+@@ -28,6 +28,7 @@
+ #include "MozFramebuffer.h"
+ #include "ScopedGLHelpers.h"
+ #include "mozilla/StaticPrefs_gfx.h"
++#include "mozilla/StaticPrefs_zen.h"
+ #include "mozilla/gfx/Swizzle.h"
+ #include "mozilla/glean/GfxMetrics.h"
+ #include "mozilla/layers/ScreenshotGrabber.h"
+@@ -422,15 +423,22 @@ static void EmitTelemetryForVideoLowPower(VideoLowPowerType aVideoLowPower) {
+   NSMutableArray<CALayer*>* sublayers =
+       [NSMutableArray arrayWithCapacity:aSublayers.Length()];
+   bool mustRebuild = updateRequired == UpdateType::All;
++  bool layoutChanged = false;
+   for (const auto& layer : aSublayers) {
+     layer->ApplyChanges(aRepresentation, NativeLayerCA::UpdateType::All,
+-                        &mustRebuild);
++                        &mustRebuild, &layoutChanged);
+     if (CALayer* caLayer = layer->UnderlyingCALayer(aRepresentation)) {
+       [sublayers addObject:caLayer];
+     }
+   }
+ 
+-  if (mustRebuild) {
++  // WindowServer renders the window's materials again when the sublayers are
++  // assigned, even if they are the same. Avoid that if only layer contents
++  // changed. While layers move, assigning the same sublayers is cheaper.
++  if (mustRebuild &&
++      (layoutChanged ||
++       !StaticPrefs::zen_widget_macos_skip_identical_sublayers() ||
++       ![aRootCALayer.sublayers isEqualToArray:sublayers])) {
+     aRootCALayer.sublayers = sublayers;
+   }
+ }
+@@ -1497,7 +1505,7 @@ CGColorRef CGColorCreateForDeviceColor(const gfx::DeviceColor& aColor) {
+ 
+ bool NativeLayerCA::ApplyChanges(WhichRepresentation aRepresentation,
+                                  NativeLayerCA::UpdateType aUpdate,
+-                                 bool* aMustRebuild) {
++                                 bool* aMustRebuild, bool* aLayoutChanged) {
+   MutexAutoLock lock(mMutex);
+   CFTypeRefPtr<IOSurfaceRef> surface;
+   IntSize size = mSize;
+@@ -1521,6 +1529,10 @@ CGColorRef CGColorCreateForDeviceColor(const gfx::DeviceColor& aColor) {
+   if (r.mMutatedSpecializeVideo) {
+     *aMustRebuild = true;
+   }
++  // For a video, HasUpdate() does not return All if only its surface changed.
++  if (aLayoutChanged && r.HasUpdate(/* aIsVideo */ true) == UpdateType::All) {
++    *aLayoutChanged = true;
++  }
+   bool hadExtentBeforeUpdate = r.UnderlyingCALayer() != nullptr;
+   bool updateSucceeded = r.ApplyChanges(
+       aUpdate, size, mIsOpaque, mPosition, mTransform, displayRect, mClipRect,

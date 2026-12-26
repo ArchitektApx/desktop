@@ -1,0 +1,16 @@
+diff --git a/gfx/layers/NativeLayerCA.h b/gfx/layers/NativeLayerCA.h
+index 1929953d28720f020b3c1ea0ae0df4e07769f818..271be2ccad8bc9516a6d50972e19c5fe301899cd 100644
+--- a/gfx/layers/NativeLayerCA.h
++++ b/gfx/layers/NativeLayerCA.h
+@@ -436,9 +436,9 @@ class NativeLayerCA : public NativeLayer {
+ 
+   // Apply pending updates to the underlaying CALayer. Sets *aMustRebuild to
+   // true if the update requires changing which set of CALayers should be in the
+-  // parent.
++  // parent. Sets *aLayoutChanged to true if more than the contents changed.
+   bool ApplyChanges(WhichRepresentation aRepresentation, UpdateType aUpdate,
+-                    bool* aMustRebuild);
++                    bool* aMustRebuild, bool* aLayoutChanged = nullptr);
+ 
+   void SetBackingScale(float aBackingScale);
+ 
